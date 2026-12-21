@@ -1,88 +1,106 @@
 
--- MINI PRO V5 TEST
--- GUI + LEVEL TRACKER + AUTO FARM COMBAT
--- Auto Quest: chua tich hop
+--========================================
+-- MINI PRO V2 - AUTO CHEST ONLY
+-- Blox Fruits | Delta
+--========================================
 
-repeat task.wait() until game:IsLoaded()
-
-local Players = game:GetService("Players")
-local UIS = game:GetService("UserInputService")
-local Player = Players.LocalPlayer
-
-local running = false
-local tracking = true
-local targetLevel = 2800
-local attackDistance = 18
-local farmHeight = 8
-local currentStatus = "READY"
-
-local function getCharacter()
-    return Player.Character
+if getgenv().ChestFarmRunning then
+    getgenv().ChestFarmRunning = false
+    return
 end
 
-local function getRootPart(character)
+getgenv().ChestFarmRunning = true
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+
+local Player = Players.LocalPlayer
+
+-- SETTINGS
+local Speed = 250
+local TouchDelay = 0.15
+
+--========================================
+-- CHECK TARGET ITEMS
+--========================================
+
+local function hasTargetItem()
+    local targets = {
+        ["Fist of Darkness"] = true,
+        ["God's Chalice"] = true
+    }
+
+    local backpack = Player:FindFirstChild("Backpack")
+    local character = Player.Character
+
+    for name in pairs(targets) do
+        if (backpack and backpack:FindFirstChild(name))
+        or (character and character:FindFirstChild(name)) then
+            return name
+        end
+    end
+
+    return nil
+end
+
+--========================================
+-- CHARACTER
+--========================================
+
+local function getRoot()
+    local character = Player.Character
     return character and character:FindFirstChild("HumanoidRootPart")
 end
 
-local function getHumanoid(character)
-    return character and character:FindFirstChildOfClass("Humanoid")
-end
+--========================================
+-- CHEST DETECTION
+--========================================
 
-local function getLevel()
-    local data = Player:FindFirstChild("Data")
-    local level = data and data:FindFirstChild("Level")
-    return level and level.Value or 0
-end
-
-local function getSea()
-    local id = game.PlaceId
-    if id == 2753915549 then return "FIRST SEA" end
-    if id == 4442272183 then return "SECOND SEA" end
-    if id == 7449423635 then return "THIRD SEA" end
-    return "UNKNOWN"
-end
-
-local function equipMelee()
-    local character = getCharacter()
-    local backpack = Player:FindFirstChild("Backpack")
-    if not character or not backpack then return end
-
-    local equipped = character:FindFirstChildOfClass("Tool")
-    if equipped and equipped.ToolTip == "Melee" then
-        return equipped
+local function getChestPart(obj)
+    if obj:IsA("BasePart") then
+        return obj
     end
 
-    for _, tool in ipairs(backpack:GetChildren()) do
-        if tool:IsA("Tool") and tool.ToolTip == "Melee" then
-            local humanoid = getHumanoid(character)
-            if humanoid then
-                humanoid:EquipTool(tool)
-                return tool
+    if obj:IsA("Model") then
+        return obj.PrimaryPart
+            or obj:FindFirstChildWhichIsA("BasePart", true)
+    end
+
+    return nil
+end
+
+local function findChests()
+    local result = {}
+    local seen = {}
+
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if string.find(string.lower(obj.Name), "chest") then
+            local part = getChestPart(obj)
+
+            if part and part.Parent and not seen[part] then
+                seen[part] = true
+                table.insert(result, part)
             end
         end
     end
+
+    return result
 end
 
-local function findNearestEnemy()
-    local character = getCharacter()
-    local root = getRootPart(character)
+local function getNearestChest()
+    local root = getRoot()
     if not root then return nil end
-
-    local enemies = workspace:FindFirstChild("Enemies")
-    if not enemies then return nil end
 
     local nearest = nil
     local shortest = math.huge
 
-    for _, mob in ipairs(enemies:GetChildren()) do
-        local humanoid = getHumanoid(mob)
-        local mobRoot = getRootPart(mob)
+    for _, chest in ipairs(findChests()) do
+        if chest.Parent then
+            local distance = (root.Position - chest.Position).Magnitude
 
-        if humanoid and mobRoot and humanoid.Health > 0 then
-            local distance = (root.Position - mobRoot.Position).Magnitude
             if distance < shortest then
                 shortest = distance
-                nearest = mob
+                nearest = chest
             end
         end
     end
@@ -90,196 +108,95 @@ local function findNearestEnemy()
     return nearest
 end
 
-local function attackEnemy(mob)
-    local character = getCharacter()
-    local root = getRootPart(character)
-    local humanoid = getHumanoid(character)
-    local mobRoot = getRootPart(mob)
+--========================================
+-- MOVE TO CHEST
+--========================================
 
-    if not root or not humanoid or not mobRoot then return end
-    if humanoid.Health <= 0 then return end
+local function collectChest(chest)
+    local root = getRoot()
 
-    local tool = equipMelee()
+    if not root or not chest or not chest.Parent then
+        return
+    end
 
-    root.CFrame = mobRoot.CFrame * CFrame.new(0, farmHeight, attackDistance)
+    local distance = (root.Position - chest.Position).Magnitude
+    local duration = math.max(distance / Speed, 0.15)
 
-    if tool then
+    local tween = TweenService:Create(
+        root,
+        TweenInfo.new(duration, Enum.EasingStyle.Linear),
+        {
+            CFrame = chest.CFrame * CFrame.new(0, 3, 0)
+        }
+    )
+
+    tween:Play()
+
+    local startTime = os.clock()
+
+    while getgenv().ChestFarmRunning
+        and chest.Parent
+        and os.clock() - startTime < duration + 2 do
+
+        if hasTargetItem() then
+            break
+        end
+
+        task.wait(0.1)
+    end
+
+    tween:Cancel()
+
+    if not getgenv().ChestFarmRunning then return end
+    if hasTargetItem() then return end
+    if not chest.Parent then return end
+
+    if firetouchinterest then
         pcall(function()
-            tool:Activate()
+            firetouchinterest(root, chest, 0)
+            task.wait(TouchDelay)
+            firetouchinterest(root, chest, 1)
         end)
     end
+
+    task.wait(0.3)
 end
 
--- GUI
-local function getGuiRoot()
-    if type(gethui) == "function" then
-        local ok, result = pcall(gethui)
-        if ok and result then return result end
-    end
-    return Player:WaitForChild("PlayerGui")
-end
+--========================================
+-- MAIN LOOP
+--========================================
 
-local rootGui = getGuiRoot()
-local old = rootGui:FindFirstChild("MiniProV5")
-if old then old:Destroy() end
-
-local gui = Instance.new("ScreenGui")
-gui.Name = "MiniProV5"
-gui.ResetOnSpawn = false
-gui.DisplayOrder = 999
-gui.Parent = rootGui
-
-local main = Instance.new("Frame")
-main.Size = UDim2.fromOffset(310, 360)
-main.Position = UDim2.new(0.5, -155, 0.5, -180)
-main.BackgroundColor3 = Color3.fromRGB(18,25,39)
-main.BorderSizePixel = 0
-main.Parent = gui
-
-Instance.new("UICorner", main).CornerRadius = UDim.new(0,12)
-
-local stroke = Instance.new("UIStroke")
-stroke.Color = Color3.fromRGB(0,220,150)
-stroke.Thickness = 2
-stroke.Parent = main
-
-local header = Instance.new("TextLabel")
-header.Size = UDim2.new(1,0,0,42)
-header.BackgroundColor3 = Color3.fromRGB(0,145,105)
-header.Text = "MINI PRO V5 TEST"
-header.TextColor3 = Color3.new(1,1,1)
-header.Font = Enum.Font.GothamBold
-header.TextSize = 16
-header.Parent = main
-Instance.new("UICorner", header).CornerRadius = UDim.new(0,12)
-
-local function makeLabel(text, y)
-    local label = Instance.new("TextLabel")
-    label.Position = UDim2.fromOffset(12,y)
-    label.Size = UDim2.new(1,-24,0,25)
-    label.BackgroundTransparency = 1
-    label.TextColor3 = Color3.new(1,1,1)
-    label.TextXAlignment = Enum.TextXAlignment.Left
-    label.Font = Enum.Font.Gotham
-    label.TextSize = 13
-    label.Text = text
-    label.Parent = main
-    return label
-end
-
-local levelLabel = makeLabel("LEVEL: Loading...", 50)
-local seaLabel = makeLabel("SEA: Loading...", 78)
-local mobLabel = makeLabel("TARGET: None", 106)
-local statusLabel = makeLabel("STATUS: READY", 134)
-
-local function makeButton(text, y, color)
-    local button = Instance.new("TextButton")
-    button.Position = UDim2.fromOffset(12,y)
-    button.Size = UDim2.new(1,-24,0,36)
-    button.BackgroundColor3 = color
-    button.TextColor3 = Color3.new(1,1,1)
-    button.Font = Enum.Font.GothamBold
-    button.TextSize = 14
-    button.Text = text
-    button.Parent = main
-    Instance.new("UICorner",button).CornerRadius = UDim.new(0,8)
-    return button
-end
-
-local farmButton = makeButton("AUTO FARM: OFF", 175, Color3.fromRGB(120,45,45))
-local trackButton = makeButton("TRACKING: ON", 219, Color3.fromRGB(0,125,85))
-local closeButton = makeButton("CLOSE", 263, Color3.fromRGB(55,65,80))
-
-farmButton.MouseButton1Click:Connect(function()
-    running = not running
-    farmButton.Text = running and "AUTO FARM: ON" or "AUTO FARM: OFF"
-    farmButton.BackgroundColor3 = running
-        and Color3.fromRGB(0,145,90)
-        or Color3.fromRGB(120,45,45)
-    currentStatus = running and "FARMING" or "STOPPED"
-end)
-
-trackButton.MouseButton1Click:Connect(function()
-    tracking = not tracking
-    trackButton.Text = tracking and "TRACKING: ON" or "TRACKING: OFF"
-end)
-
-closeButton.MouseButton1Click:Connect(function()
-    running = false
-    gui:Destroy()
-end)
-
--- Drag GUI
-local dragging = false
-local dragStart, startPos
-
-header.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.Touch
-    or input.UserInputType == Enum.UserInputType.MouseButton1 then
-        dragging = true
-        dragStart = input.Position
-        startPos = main.Position
-    end
-end)
-
-UIS.InputChanged:Connect(function(input)
-    if dragging and (
-        input.UserInputType == Enum.UserInputType.Touch
-        or input.UserInputType == Enum.UserInputType.MouseMovement
-    ) then
-        local delta = input.Position - dragStart
-        main.Position = UDim2.new(
-            startPos.X.Scale, startPos.X.Offset + delta.X,
-            startPos.Y.Scale, startPos.Y.Offset + delta.Y
-        )
-    end
-end)
-
-UIS.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.Touch
-    or input.UserInputType == Enum.UserInputType.MouseButton1 then
-        dragging = false
-    end
-end)
-
--- AUTO FARM LOOP
 task.spawn(function()
-    while gui.Parent do
-        task.wait(0.25)
+    print("AUTO CHEST: STARTED")
 
-        if running then
-            local character = getCharacter()
-            local humanoid = getHumanoid(character)
+    while getgenv().ChestFarmRunning do
 
-            if not character or not humanoid or humanoid.Health <= 0 then
-                currentStatus = "WAITING FOR RESPAWN"
-            elseif getLevel() >= targetLevel then
-                running = false
-                currentStatus = "LEVEL COMPLETED"
-                farmButton.Text = "AUTO FARM: OFF"
-                farmButton.BackgroundColor3 = Color3.fromRGB(120,45,45)
-            else
-                local mob = findNearestEnemy()
+        -- STOP WHEN ITEM FOUND
+        local item = hasTargetItem()
 
-                if mob then
-                    mobLabel.Text = "TARGET: " .. mob.Name
-                    currentStatus = "ATTACKING"
-                    pcall(function()
-                        attackEnemy(mob)
-                    end)
-                else
-                    mobLabel.Text = "TARGET: None"
-                    currentStatus = "NO ENEMY FOUND"
-                end
-            end
+        if item then
+            getgenv().ChestFarmRunning = false
+            print("FOUND: " .. item)
+            print("AUTO CHEST: STOPPED")
+            break
         end
 
-        if tracking then
-            levelLabel.Text = "LEVEL: " .. getLevel()
-            seaLabel.Text = "SEA: " .. getSea()
-            statusLabel.Text = "STATUS: " .. currentStatus
+        -- FIND NEXT CHEST
+        local chest = getNearestChest()
+
+        if chest then
+            collectChest(chest)
+        else
+            task.wait(1)
         end
+
+        task.wait(0.1)
     end
+
+    print("AUTO CHEST: FINISHED")
 end)
 
-print("[MINI PRO] V5 TEST LOADED")
+--========================================
+-- MANUAL STOP COMMAND
+--========================================
+-- getgenv().ChestFarmRunning = false
