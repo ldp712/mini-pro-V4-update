@@ -1,7 +1,7 @@
 
 --========================================
--- AUTO CHEST - STOP WHEN ITEM FOUND
--- Blox Fruits | Delta
+-- AUTO CHEST V3
+-- CHEST FARM + SERVER HOP
 --========================================
 
 if getgenv().ChestFarmRunning then
@@ -13,17 +13,21 @@ getgenv().ChestFarmRunning = true
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
 
 local Player = Players.LocalPlayer
 local Speed = 250
+local HOP_DELAY = 3
 
--- ITEM CAN DUNG
 local TargetItems = {
     ["Fist of Darkness"] = true,
     ["God's Chalice"] = true
 }
 
--- KIEM TRA ITEM CUA CHINH MINH
+local Visited = {}
+
+-- CHECK ITEM
 local function HasTargetItem()
     local Backpack = Player:FindFirstChild("Backpack")
     local Character = Player.Character
@@ -38,13 +42,13 @@ local function HasTargetItem()
     return nil
 end
 
--- LAY NHAN VAT
+-- CHARACTER
 local function GetRoot()
     local Character = Player.Character
     return Character and Character:FindFirstChild("HumanoidRootPart")
 end
 
--- TIM PART CUA RUONG
+-- CHEST PART
 local function GetChestPart(Object)
     if Object:IsA("BasePart") then
         return Object
@@ -52,20 +56,17 @@ local function GetChestPart(Object)
         return Object.PrimaryPart
             or Object:FindFirstChildWhichIsA("BasePart", true)
     end
-    return nil
 end
 
--- TIM DANH SACH RUONG
+-- FIND CHESTS
 local function FindChests()
     local Result = {}
-    local Checked = {}
 
     for _, Object in ipairs(workspace:GetDescendants()) do
         if string.find(string.lower(Object.Name), "chest") then
             local Part = GetChestPart(Object)
 
-            if Part and Part.Parent and not Checked[Part] then
-                Checked[Part] = true
+            if Part and Part.Parent and not Visited[Part] then
                 table.insert(Result, Part)
             end
         end
@@ -74,36 +75,35 @@ local function FindChests()
     return Result
 end
 
--- TIM RUONG GAN NHAT
+-- NEAREST CHEST
 local function GetNearestChest()
     local Root = GetRoot()
     if not Root then return nil end
 
-    local Nearest = nil
+    local Nearest
     local Shortest = math.huge
 
     for _, Chest in ipairs(FindChests()) do
-        if Chest.Parent then
-            local Distance =
-                (Root.Position - Chest.Position).Magnitude
+        local Distance =
+            (Root.Position - Chest.Position).Magnitude
 
-            if Distance < Shortest then
-                Shortest = Distance
-                Nearest = Chest
-            end
+        if Distance < Shortest then
+            Shortest = Distance
+            Nearest = Chest
         end
     end
 
     return Nearest
 end
 
--- DI CHUYEN DEN RUONG
+-- COLLECT
 local function CollectChest(Chest)
     local Root = GetRoot()
-
     if not Root or not Chest or not Chest.Parent then
         return
     end
+
+    Visited[Chest] = true
 
     local Distance =
         (Root.Position - Chest.Position).Magnitude
@@ -113,9 +113,7 @@ local function CollectChest(Chest)
     local Tween = TweenService:Create(
         Root,
         TweenInfo.new(Duration, Enum.EasingStyle.Linear),
-        {
-            CFrame = Chest.CFrame * CFrame.new(0, 3, 0)
-        }
+        {CFrame = Chest.CFrame * CFrame.new(0, 3, 0)}
     )
 
     Tween:Play()
@@ -126,10 +124,7 @@ local function CollectChest(Chest)
         and Chest.Parent
         and os.clock() - Start < Duration + 2 do
 
-        if HasTargetItem() then
-            break
-        end
-
+        if HasTargetItem() then break end
         task.wait(0.1)
     end
 
@@ -137,12 +132,10 @@ local function CollectChest(Chest)
 
     if not getgenv().ChestFarmRunning then return end
     if HasTargetItem() then return end
-    if not Chest.Parent then return end
 
     Root = GetRoot()
-    if not Root then return end
 
-    if firetouchinterest then
+    if Root and Chest.Parent and firetouchinterest then
         pcall(function()
             firetouchinterest(Root, Chest, 0)
             task.wait(0.15)
@@ -153,17 +146,78 @@ local function CollectChest(Chest)
     task.wait(0.3)
 end
 
--- VONG LAP CHINH
+-- SERVER HOP
+local function ServerHop()
+    if HasTargetItem() then return end
+
+    print("CHESTS FINISHED - SEARCHING NEW SERVER")
+
+    local URL = "https://games.roblox.com/v1/games/"
+        .. game.PlaceId
+        .. "/servers/Public?sortOrder=Asc&limit=100"
+
+    local Request = request
+        or http_request
+        or (syn and syn.request)
+
+    if not Request then
+        warn("HTTP REQUEST NOT SUPPORTED")
+        return
+    end
+
+    local Success, Response = pcall(function()
+        return Request({
+            Url = URL,
+            Method = "GET"
+        })
+    end)
+
+    if not Success or not Response or Response.StatusCode ~= 200 then
+        warn("CANNOT GET SERVER LIST")
+        return
+    end
+
+    local Data = HttpService:JSONDecode(Response.Body)
+
+    for _, Server in ipairs(Data.data or {}) do
+        if Server.id ~= game.JobId
+            and Server.playing < Server.maxPlayers then
+
+            if queue_on_teleport then
+                queue_on_teleport(
+                    'loadstring(game:HttpGet("https://raw.githubusercontent.com/ldp712/mini-pro-V4-update/refs/heads/main/lua"))()'
+                )
+            end
+
+            local OK, Error = pcall(function()
+                TeleportService:TeleportToPlaceInstance(
+                    game.PlaceId,
+                    Server.id,
+                    Player
+                )
+            end)
+
+            if OK then
+                return
+            else
+                warn(Error)
+            end
+        end
+    end
+
+    warn("NO AVAILABLE SERVER FOUND")
+end
+
+-- MAIN
 task.spawn(function()
-    print("AUTO CHEST STARTED")
+    print("AUTO CHEST V3 STARTED")
 
     while getgenv().ChestFarmRunning do
-
         local Item = HasTargetItem()
 
         if Item then
             getgenv().ChestFarmRunning = false
-            print("FOUND ITEM: " .. Item)
+            print("ITEM FOUND: " .. Item)
             print("AUTO CHEST STOPPED")
             break
         end
@@ -173,14 +227,16 @@ task.spawn(function()
         if Chest then
             CollectChest(Chest)
         else
-            task.wait(1)
+            task.wait(HOP_DELAY)
+
+            if not HasTargetItem() then
+                ServerHop()
+                break
+            end
         end
 
         task.wait(0.1)
     end
-
-    print("AUTO CHEST FINISHED")
 end)
 
--- LENH DUNG THU CONG:
--- getgenv().ChestFarmRunning = false
+print("AUTO CHEST V3 LOADED")
