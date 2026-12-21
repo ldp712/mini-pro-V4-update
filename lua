@@ -1,6 +1,8 @@
 
--- MINI PRO - AUTO CHEST ONLY
+--========================================
+-- AUTO CHEST - STOP WHEN ITEM FOUND
 -- Blox Fruits | Delta
+--========================================
 
 if getgenv().ChestFarmRunning then
     getgenv().ChestFarmRunning = false
@@ -15,110 +17,170 @@ local TweenService = game:GetService("TweenService")
 local Player = Players.LocalPlayer
 local Speed = 250
 
-local function getRoot()
-    local char = Player.Character
-    return char and char:FindFirstChild("HumanoidRootPart")
-end
+-- ITEM CAN DUNG
+local TargetItems = {
+    ["Fist of Darkness"] = true,
+    ["God's Chalice"] = true
+}
 
-local function getPart(obj)
-    if obj:IsA("BasePart") then
-        return obj
-    elseif obj:IsA("Model") then
-        return obj.PrimaryPart
-            or obj:FindFirstChildWhichIsA("BasePart", true)
+-- KIEM TRA ITEM CUA CHINH MINH
+local function HasTargetItem()
+    local Backpack = Player:FindFirstChild("Backpack")
+    local Character = Player.Character
+
+    for Name in pairs(TargetItems) do
+        if (Backpack and Backpack:FindFirstChild(Name))
+        or (Character and Character:FindFirstChild(Name)) then
+            return Name
+        end
     end
+
+    return nil
 end
 
-local function findChests()
-    local chests = {}
-    local checked = {}
+-- LAY NHAN VAT
+local function GetRoot()
+    local Character = Player.Character
+    return Character and Character:FindFirstChild("HumanoidRootPart")
+end
 
-    for _, obj in ipairs(workspace:GetDescendants()) do
-        if string.find(string.lower(obj.Name), "chest") then
-            local part = getPart(obj)
+-- TIM PART CUA RUONG
+local function GetChestPart(Object)
+    if Object:IsA("BasePart") then
+        return Object
+    elseif Object:IsA("Model") then
+        return Object.PrimaryPart
+            or Object:FindFirstChildWhichIsA("BasePart", true)
+    end
+    return nil
+end
 
-            if part and part.Parent and not checked[part] then
-                checked[part] = true
-                table.insert(chests, part)
+-- TIM DANH SACH RUONG
+local function FindChests()
+    local Result = {}
+    local Checked = {}
+
+    for _, Object in ipairs(workspace:GetDescendants()) do
+        if string.find(string.lower(Object.Name), "chest") then
+            local Part = GetChestPart(Object)
+
+            if Part and Part.Parent and not Checked[Part] then
+                Checked[Part] = true
+                table.insert(Result, Part)
             end
         end
     end
 
-    return chests
+    return Result
 end
 
-local function nearestChest()
-    local root = getRoot()
-    if not root then return nil end
+-- TIM RUONG GAN NHAT
+local function GetNearestChest()
+    local Root = GetRoot()
+    if not Root then return nil end
 
-    local nearest, minDistance = nil, math.huge
+    local Nearest = nil
+    local Shortest = math.huge
 
-    for _, chest in ipairs(findChests()) do
-        local distance = (root.Position - chest.Position).Magnitude
+    for _, Chest in ipairs(FindChests()) do
+        if Chest.Parent then
+            local Distance =
+                (Root.Position - Chest.Position).Magnitude
 
-        if distance < minDistance then
-            nearest = chest
-            minDistance = distance
+            if Distance < Shortest then
+                Shortest = Distance
+                Nearest = Chest
+            end
         end
     end
 
-    return nearest
+    return Nearest
 end
 
-local function collectChest(chest)
-    local root = getRoot()
-    if not root or not chest or not chest.Parent then return end
+-- DI CHUYEN DEN RUONG
+local function CollectChest(Chest)
+    local Root = GetRoot()
 
-    local distance = (root.Position - chest.Position).Magnitude
-    local duration = math.max(distance / Speed, 0.15)
+    if not Root or not Chest or not Chest.Parent then
+        return
+    end
 
-    local tween = TweenService:Create(
-        root,
-        TweenInfo.new(duration, Enum.EasingStyle.Linear),
-        {CFrame = chest.CFrame * CFrame.new(0, 3, 0)}
+    local Distance =
+        (Root.Position - Chest.Position).Magnitude
+
+    local Duration = math.max(Distance / Speed, 0.15)
+
+    local Tween = TweenService:Create(
+        Root,
+        TweenInfo.new(Duration, Enum.EasingStyle.Linear),
+        {
+            CFrame = Chest.CFrame * CFrame.new(0, 3, 0)
+        }
     )
 
-    tween:Play()
+    Tween:Play()
 
-    local started = os.clock()
+    local Start = os.clock()
 
     while getgenv().ChestFarmRunning
-        and chest.Parent
-        and os.clock() - started < duration + 2 do
+        and Chest.Parent
+        and os.clock() - Start < Duration + 2 do
+
+        if HasTargetItem() then
+            break
+        end
+
         task.wait(0.1)
     end
 
-    tween:Cancel()
+    Tween:Cancel()
 
     if not getgenv().ChestFarmRunning then return end
-    if not chest.Parent then return end
+    if HasTargetItem() then return end
+    if not Chest.Parent then return end
 
-    root = getRoot()
-    if not root then return end
+    Root = GetRoot()
+    if not Root then return end
 
     if firetouchinterest then
         pcall(function()
-            firetouchinterest(root, chest, 0)
+            firetouchinterest(Root, Chest, 0)
             task.wait(0.15)
-            firetouchinterest(root, chest, 1)
+            firetouchinterest(Root, Chest, 1)
         end)
     end
 
     task.wait(0.3)
 end
 
+-- VONG LAP CHINH
 task.spawn(function()
-    while getgenv().ChestFarmRunning do
-        local chest = nearestChest()
+    print("AUTO CHEST STARTED")
 
-        if chest then
-            collectChest(chest)
+    while getgenv().ChestFarmRunning do
+
+        local Item = HasTargetItem()
+
+        if Item then
+            getgenv().ChestFarmRunning = false
+            print("FOUND ITEM: " .. Item)
+            print("AUTO CHEST STOPPED")
+            break
+        end
+
+        local Chest = GetNearestChest()
+
+        if Chest then
+            CollectChest(Chest)
         else
             task.wait(1)
         end
 
         task.wait(0.1)
     end
+
+    print("AUTO CHEST FINISHED")
 end)
 
-print("MINI PRO AUTO CHEST STARTED")
+-- LENH DUNG THU CONG:
+-- getgenv().ChestFarmRunning = false
