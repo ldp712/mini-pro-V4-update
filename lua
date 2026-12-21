@@ -1,11 +1,11 @@
 
---========================================
--- AUTO CHEST V3
--- CHEST FARM + SERVER HOP
---========================================
+-- MINI PRO - AUTO CHEST ONLY
+-- Delta Android | Blox Fruits
+-- No auto server hop
 
 if getgenv().ChestFarmRunning then
     getgenv().ChestFarmRunning = false
+    warn("[ChestFarm] Đang dừng script cũ...")
     return
 end
 
@@ -13,230 +13,280 @@ getgenv().ChestFarmRunning = true
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
-local TeleportService = game:GetService("TeleportService")
-local HttpService = game:GetService("HttpService")
+local RunService = game:GetService("RunService")
 
 local Player = Players.LocalPlayer
-local Speed = 250
-local HOP_DELAY = 3
 
-local TargetItems = {
-    ["Fist of Darkness"] = true,
-    ["God's Chalice"] = true
-}
+local MAX_CHESTS = 60
+local TWEEN_SPEED = 250
+local TOUCH_WAIT = 1.5
+local CONFIRM_WAIT = 5
 
+local ChestCount = 0
 local Visited = {}
+local StartedAt = os.clock()
 
--- CHECK ITEM
+local function Running()
+    return getgenv().ChestFarmRunning == true
+end
+
+local function GetRoot()
+    local character = Player.Character
+    return character and character:FindFirstChild("HumanoidRootPart")
+end
+
 local function HasTargetItem()
-    local Backpack = Player:FindFirstChild("Backpack")
-    local Character = Player.Character
+    local names = {
+        ["fist of darkness"] = true,
+        ["god's chalice"] = true
+    }
 
-    for Name in pairs(TargetItems) do
-        if (Backpack and Backpack:FindFirstChild(Name))
-        or (Character and Character:FindFirstChild(Name)) then
-            return Name
+    local backpack = Player:FindFirstChild("Backpack")
+    local character = Player.Character
+
+    for _, container in ipairs({backpack, character}) do
+        if container then
+            for _, item in ipairs(container:GetChildren()) do
+                if names[string.lower(item.Name)] then
+                    return item.Name
+                end
+            end
         end
     end
 
     return nil
 end
 
--- CHARACTER
-local function GetRoot()
-    local Character = Player.Character
-    return Character and Character:FindFirstChild("HumanoidRootPart")
-end
-
--- CHEST PART
-local function GetChestPart(Object)
-    if Object:IsA("BasePart") then
-        return Object
-    elseif Object:IsA("Model") then
-        return Object.PrimaryPart
-            or Object:FindFirstChildWhichIsA("BasePart", true)
+local function GetPart(obj)
+    if obj:IsA("BasePart") then
+        return obj
     end
+
+    if obj:IsA("Model") then
+        if obj.PrimaryPart then
+            return obj.PrimaryPart
+        end
+
+        return obj:FindFirstChildWhichIsA("BasePart", true)
+    end
+
+    return nil
 end
 
--- FIND CHESTS
+local function IsChest(obj)
+    return (obj:IsA("Model") or obj:IsA("BasePart"))
+        and string.find(string.lower(obj.Name), "chest", 1, true) ~= nil
+end
+
+local function HasChestAncestor(obj)
+    local parent = obj.Parent
+
+    while parent and parent ~= workspace do
+        if IsChest(parent) then
+            return true
+        end
+        parent = parent.Parent
+    end
+
+    return false
+end
+
 local function FindChests()
-    local Result = {}
+    local result = {}
 
-    for _, Object in ipairs(workspace:GetDescendants()) do
-        if string.find(string.lower(Object.Name), "chest") then
-            local Part = GetChestPart(Object)
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if IsChest(obj) and not HasChestAncestor(obj) then
+            local part = GetPart(obj)
 
-            if Part and Part.Parent and not Visited[Part] then
-                table.insert(Result, Part)
+            if part and not Visited[obj] then
+                table.insert(result, {
+                    Object = obj,
+                    Part = part,
+                    Distance = (GetRoot() and
+                        (GetRoot().Position - part.Position).Magnitude) or math.huge
+                })
             end
         end
     end
 
-    return Result
+    table.sort(result, function(a, b)
+        return a.Distance < b.Distance
+    end)
+
+    return result
 end
 
--- NEAREST CHEST
-local function GetNearestChest()
-    local Root = GetRoot()
-    if not Root then return nil end
-
-    local Nearest
-    local Shortest = math.huge
-
-    for _, Chest in ipairs(FindChests()) do
-        local Distance =
-            (Root.Position - Chest.Position).Magnitude
-
-        if Distance < Shortest then
-            Shortest = Distance
-            Nearest = Chest
-        end
-    end
-
-    return Nearest
+local function StillExists(obj)
+    return obj and obj:IsDescendantOf(workspace)
 end
 
--- COLLECT
-local function CollectChest(Chest)
-    local Root = GetRoot()
-    if not Root or not Chest or not Chest.Parent then
-        return
+local function MoveTo(part)
+    local root = GetRoot()
+    if not root or not part or not part.Parent then
+        return false
     end
 
-    Visited[Chest] = true
+    local distance = (root.Position - part.Position).Magnitude
+    local duration = math.max(distance / TWEEN_SPEED, 0.15)
 
-    local Distance =
-        (Root.Position - Chest.Position).Magnitude
-
-    local Duration = math.max(Distance / Speed, 0.15)
-
-    local Tween = TweenService:Create(
-        Root,
-        TweenInfo.new(Duration, Enum.EasingStyle.Linear),
-        {CFrame = Chest.CFrame * CFrame.new(0, 3, 0)}
+    local tween = TweenService:Create(
+        root,
+        TweenInfo.new(duration, Enum.EasingStyle.Linear),
+        {CFrame = part.CFrame + Vector3.new(0, 2, 0)}
     )
 
-    Tween:Play()
+    tween:Play()
 
-    local Start = os.clock()
+    local finished = false
+    local connection
 
-    while getgenv().ChestFarmRunning
-        and Chest.Parent
-        and os.clock() - Start < Duration + 2 do
+    connection = tween.Completed:Connect(function()
+        finished = true
+        if connection then
+            connection:Disconnect()
+        end
+    end)
 
-        if HasTargetItem() then break end
-        task.wait(0.1)
+    local timeout = os.clock() + duration + 3
+
+    while Running() and not finished and os.clock() < timeout do
+        RunService.Heartbeat:Wait()
     end
 
-    Tween:Cancel()
+    if not Running() then
+        tween:Cancel()
+        return false
+    end
 
-    if not getgenv().ChestFarmRunning then return end
-    if HasTargetItem() then return end
+    return true
+end
 
-    Root = GetRoot()
+local function TouchChest(obj, part)
+    if not StillExists(obj) or not part.Parent then
+        return false
+    end
 
-    if Root and Chest.Parent and firetouchinterest then
+    local root = GetRoot()
+    if not root then
+        return false
+    end
+
+    if typeof(firetouchinterest) == "function" then
         pcall(function()
-            firetouchinterest(Root, Chest, 0)
+            firetouchinterest(root, part, 0)
             task.wait(0.15)
-            firetouchinterest(Root, Chest, 1)
+            firetouchinterest(root, part, 1)
         end)
     end
 
-    task.wait(0.3)
-end
+    task.wait(TOUCH_WAIT)
 
--- SERVER HOP
-local function ServerHop()
-    if HasTargetItem() then return end
+    local deadline = os.clock() + CONFIRM_WAIT
 
-    print("CHESTS FINISHED - SEARCHING NEW SERVER")
-
-    local URL = "https://games.roblox.com/v1/games/"
-        .. game.PlaceId
-        .. "/servers/Public?sortOrder=Asc&limit=100"
-
-    local Request = request
-        or http_request
-        or (syn and syn.request)
-
-    if not Request then
-        warn("HTTP REQUEST NOT SUPPORTED")
-        return
-    end
-
-    local Success, Response = pcall(function()
-        return Request({
-            Url = URL,
-            Method = "GET"
-        })
-    end)
-
-    if not Success or not Response or Response.StatusCode ~= 200 then
-        warn("CANNOT GET SERVER LIST")
-        return
-    end
-
-    local Data = HttpService:JSONDecode(Response.Body)
-
-    for _, Server in ipairs(Data.data or {}) do
-        if Server.id ~= game.JobId
-            and Server.playing < Server.maxPlayers then
-
-            if queue_on_teleport then
-                queue_on_teleport(
-                    'loadstring(game:HttpGet("https://raw.githubusercontent.com/ldp712/mini-pro-V4-update/refs/heads/main/lua"))()'
-                )
-            end
-
-            local OK, Error = pcall(function()
-                TeleportService:TeleportToPlaceInstance(
-                    game.PlaceId,
-                    Server.id,
-                    Player
-                )
-            end)
-
-            if OK then
-                return
-            else
-                warn(Error)
-            end
+    while Running() and os.clock() < deadline do
+        if not StillExists(obj) then
+            return true
         end
+
+        if HasTargetItem() then
+            return true
+        end
+
+        if typeof(firetouchinterest) == "function" then
+            pcall(function()
+                firetouchinterest(root, part, 0)
+                task.wait(0.1)
+                firetouchinterest(root, part, 1)
+            end)
+        end
+
+        task.wait(0.5)
     end
 
-    warn("NO AVAILABLE SERVER FOUND")
+    return not StillExists(obj)
 end
 
--- MAIN
+-- Status GUI
+local oldGui = Player.PlayerGui:FindFirstChild("ChestFarmStatus")
+if oldGui then
+    oldGui:Destroy()
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "ChestFarmStatus"
+gui.ResetOnSpawn = false
+gui.Parent = Player:WaitForChild("PlayerGui")
+
+local label = Instance.new("TextLabel")
+label.Size = UDim2.new(0, 250, 0, 82)
+label.Position = UDim2.new(0, 12, 0, 100)
+label.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+label.BackgroundTransparency = 0.15
+label.TextColor3 = Color3.fromRGB(255, 255, 255)
+label.TextSize = 14
+label.Font = Enum.Font.GothamBold
+label.TextWrapped = true
+label.Parent = gui
+
+local function UpdateStatus(message)
+    if label and label.Parent then
+        label.Text =
+            "AUTO CHEST | " .. ChestCount .. "/" .. MAX_CHESTS ..
+            "\nThời gian chạy: " ..
+            tostring(math.floor(os.clock() - StartedAt)) .. " giây" ..
+            "\n" .. message
+    end
+end
+
+-- Main
 task.spawn(function()
-    print("AUTO CHEST V3 STARTED")
+    UpdateStatus("Đang tìm rương...")
 
-    while getgenv().ChestFarmRunning do
-        local Item = HasTargetItem()
+    while Running() do
+        local item = HasTargetItem()
 
-        if Item then
-            getgenv().ChestFarmRunning = false
-            print("ITEM FOUND: " .. Item)
-            print("AUTO CHEST STOPPED")
+        if item then
+            UpdateStatus("Đã có " .. item .. " - Đã dừng")
             break
         end
 
-        local Chest = GetNearestChest()
+        if ChestCount >= MAX_CHESTS then
+            UpdateStatus("Đã đủ 60 rương - Dừng")
+            break
+        end
 
-        if Chest then
-            CollectChest(Chest)
-        else
-            task.wait(HOP_DELAY)
+        local chests = FindChests()
 
-            if not HasTargetItem() then
-                ServerHop()
-                break
+        if #chests == 0 then
+            UpdateStatus("Không còn rương chưa nhặt - Dừng")
+            break
+        end
+
+        local target = chests[1]
+        local obj = target.Object
+        local part = target.Part
+
+        UpdateStatus("Đang tới: " .. obj.Name)
+
+        if MoveTo(part) and Running() then
+            UpdateStatus("Đang nhặt: " .. obj.Name)
+
+            if TouchChest(obj, part) then
+                ChestCount = ChestCount + 1
+                Visited[obj] = true
+                UpdateStatus("Nhặt thành công!")
+            else
+                Visited[obj] = true
+                UpdateStatus("Không xác nhận được rương: " .. obj.Name)
+                task.wait(1)
             end
         end
 
-        task.wait(0.1)
+        task.wait(0.3)
     end
-end)
 
-print("AUTO CHEST V3 LOADED")
+    getgenv().ChestFarmRunning = false
+    UpdateStatus("ĐÃ DỪNG | " .. ChestCount .. " rương")
+
+    warn("[ChestFarm] Đã dừng. Số rương xác nhận: " .. ChestCount)
+end)
